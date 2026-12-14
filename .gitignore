@@ -11,3 +11,5 @@ renders/game/
 renders/*.log
 *.import.tmp
 android/
+renders/video/
+store/itch/trailer_en.mp4

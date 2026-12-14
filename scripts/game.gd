@@ -123,6 +123,8 @@ func _init() -> void:
 		else:
 			flags[a] = true
 	_load()
+	if flags.has("quality"):
+		quality = str(flags["quality"])  # --quality=low|high overrides the saved setting
 	if flags.has("lang"):
 		lang = str(flags["lang"])
 	if lang == "":

@@ -55,12 +55,17 @@ func _input(event: InputEvent) -> void:
 
 
 func start_loops() -> void:
-	if Game.flag("autotest") or Game.flag("mute"):
+	if _silent():
 		return
 	if not _music.playing and not _music_b.playing:
 		_start_track(_music, _pick_track(), 0.0)
 	if _sea.stream and not _sea.playing:
 		_sea.play()
+
+
+## Music and the sea loop stay off in tests, except in --trailer recordings.
+func _silent() -> bool:
+	return Game.flag("mute") or (Game.flag("autotest") and not Game.flag("trailer"))
 
 
 func apply_volume() -> void:
@@ -89,7 +94,7 @@ func music(kind: String) -> void:
 	if kind == _music_kind and (_music.playing or _music_b.playing):
 		return
 	_music_kind = kind
-	if Game.flag("autotest") or Game.flag("mute") or (OS.has_feature("web") and not _unlocked):
+	if _silent() or (OS.has_feature("web") and not _unlocked):
 		return
 	var old := _music if _music.playing else _music_b
 	var new := _music_b if old == _music else _music

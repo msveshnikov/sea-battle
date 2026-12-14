@@ -49,6 +49,16 @@ godot --path . -- --autotest --online --qroom=<anything>      # run twice: two b
 ```
 Screenshots and `autotest.log` go to `renders/game/`.
 
+### Trailer
+```
+# override.cfg: [display] window/size/window_width_override=1920, window_height_override=1080, window/size/borderless=true
+godot --path . --position 0,0 --fixed-fps 30 --quit-after 40000 --write-movie renders/video/raw_night.avi \
+    -- --autotest --trailer --arcade --quality=high --mood=night --lang=en     # also day, sunset; ~15 min each
+python scripts/tools/make_trailer.py     # clip times inside -> store/itch/trailer_en.mp4
+```
+`--trailer` keeps music on, saves no screenshots, swings the camera low before every shot, plays the Cadet (a short win)
+and logs movie time (frames / 30) in `renders/video/<mood>.log`. Delete override.cfg afterwards.
+
 ### Build and deploy
 ```
 godot --headless --path . --export-release "Windows Desktop" build/windows/SeaBattle.exe
@@ -63,4 +73,4 @@ scp build/web/* build/android/SeaBattle.apk ubuntu@severance.lol:/var/www/maxims
 - `scripts/arena.gd` builds the world from the layout JSON, moods, projectiles; `grid_view.gd` holographic grids + markers; `ship_view.gd` ships (aim, fire, burn, sink); `fx.gd` particles; `camera_rig.gd` cinematic camera.
 - `scripts/hud.gd`, `ui_kit.gd`, `fleet_panel.gd` UI; `game.gd` settings/strings; `sfx.gd` sound.
 - Shaders: `shaders/water|sky|grid|foam.gdshader` (all Compatibility-safe).
-- Multiplayer uses the existing room relay `wss://severance.lol/village-ws` (source: `C:\My-progs\Godot\village\server\relay.js`), rooms prefixed `seabattle-`.
+- Multiplayer uses the existing room relay `wss://maxims.top/village-ws` (source: `C:\My-progs\Godot\village\server\relay.js`), rooms prefixed `seabattle-`.

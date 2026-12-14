@@ -9,7 +9,7 @@ signal peer_joined(id: int)
 signal peer_left(id: int)
 signal connection_changed(is_online: bool)
 
-const DEFAULT_SERVER := "wss://severance.lol/village-ws"
+const DEFAULT_SERVER := "wss://maxims.top/village-ws"
 const PREFIX := "seabattle-"
 
 var my_id := 0
