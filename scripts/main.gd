@@ -39,6 +39,9 @@ var _pending_action: Variant = null
 var _quick_room := ""
 var _private_code := ""
 var _creator := false
+var _searching := false     # after a match: back in the quick-match lobby looking for a new opponent
+var _last_over := {}        # game-over screen data: won, stats, reason, note
+var _over_shown := false    # the game-over screen has appeared (it waits for the camera first)
 
 # placement
 var place_index := 0
@@ -77,6 +80,7 @@ func _ready() -> void:
 	Net.peer_joined.connect(_on_peer_joined)
 	Net.connection_changed.connect(_on_connection_changed)
 	hud.show_title()
+	get_tree().quit_on_go_back = false  # Android back = our own "back", never a silent exit mid-game
 	if Game.flag("autotest"):
 		autotest = load("res://scripts/autotest.gd").new()
 		autotest.main = self
@@ -168,8 +172,11 @@ func _set_mood(m: String) -> void:
 
 func to_title() -> void:
 	get_tree().paused = false
+	_searching = false
+	opponent_id = 0
 	if online:
 		Net.send({"t": "bye"})
+		online = false  # before leave(): the disconnect must not be handled as a match event
 		Net.leave()
 	online = false
 	state = State.TITLE
@@ -353,6 +360,7 @@ func on_ready() -> void:
 		if not opponent_ready:
 			state = State.WAIT_OPPONENT
 			hud.set_battle_visible(false)
+			hud.menu_button.visible = true
 			hud.show_wait(Game.t("waiting_ready") % opponent_name)
 			cam.go_preset(arena.layout["cameras"]["overview"], 2.0)
 			return
@@ -571,23 +579,7 @@ func _animate(mine: bool, outcome: Dictionary) -> void:
 				await get_tree().process_frame
 			await get_tree().create_timer(1.2).timeout
 		"torpedo":
-			hud.toast(Game.t("torpedo"), Color(1, 0.8, 0.3), "", 0.8)
-			var results: Array = outcome["results"]
-			var start := grid.cell_world(Vector2i(0, c.y)) - Vector3(grid.cell_size * 2.5, 0, 0)
-			var last: Dictionary = results[-1] if not results.is_empty() else {}
-			var end_cell := Vector2i(int(last["c"][0]), int(last["c"][1])) if not last.is_empty() and last["r"] != "miss" else Vector2i(9, c.y)
-			var end := grid.cell_world(end_cell)
-			if last.is_empty() or last["r"] == "miss":
-				end += Vector3(grid.cell_size * 2.5, 0, 0)
-			Sfx.play("torpedo")
-			await arena.run_torpedo(start, end)
-			for r in results:
-				if r["r"] == "miss":
-					grid.add_marker(Vector2i(int(r["c"][0]), int(r["c"][1])), false)
-			if not last.is_empty() and last["r"] != "miss":
-				_impact(mine, last)
-			_refresh_grids()
-			await get_tree().create_timer(1.3).timeout
+			await _run_torpedo(mine, grid, c.y, outcome["results"])
 		"radar":
 			Sfx.play("sonar")
 			Fx.sonar(arena.fx_root, target, grid.cell_size * 2.2)
@@ -598,6 +590,73 @@ func _animate(mine: bool, outcome: Dictionary) -> void:
 			await get_tree().create_timer(2.2).timeout
 			grid.clear_overlay()
 	_update_fleet_panels()
+
+
+## Torpedo: the camera drops to a low angle behind the launch point, the row lights up amber, and the
+## torpedo runs cell by cell: every cell it passes pings, turns green and gets a buoy, the cell under
+## it glows, until it strikes a ship (explosion) or runs out past the far edge and sinks.
+func _run_torpedo(mine: bool, grid: GridView, row: int, results: Array) -> void:
+	const PER_CELL := 0.34
+	hud.toast(Game.t("torpedo"), Color(1, 0.8, 0.3), "", 0.8)
+	var by_x := {}
+	for r in results:
+		by_x[int(r["c"][0])] = r
+	var last: Dictionary = results[-1] if not results.is_empty() else {}
+	var hit_x := int(last["c"][0]) if not last.is_empty() and last["r"] != "miss" else -1
+	var cs := grid.cell_size
+	var lane: Array = []
+	for x in 10:
+		lane.append(Vector2i(x, row))
+	grid.set_overlay(Vector2i(-1, -1), [], true, lane)
+	# camera: low, behind the launch point, on the side the player normally looks from
+	var view := cam.snapshot()
+	var side := 1.0 if mine else -1.0
+	var head := grid.cell_world(Vector2i(0, row))
+	cam.glide(head + Vector3(-cs * 4.5, cs * 4.2, side * cs * 3.6), grid.cell_world(Vector2i(6, row)), 1.0)
+	await get_tree().create_timer(0.7).timeout
+	var from := head - Vector3(cs * 2.5, 0, 0)
+	var to := grid.cell_world(Vector2i(hit_x, row)) if hit_x >= 0 else grid.cell_world(Vector2i(9, row)) + Vector3(cs * 2.5, 0, 0)
+	var t := arena.spawn_torpedo(from, Vector3.RIGHT)
+	Sfx.play_at("splash", arena, from, 0.6, 1.3)
+	Sfx.play("torpedo")
+	var total := from.distance_to(to) / cs * PER_CELL
+	var elapsed := 0.0
+	var next_x := 0     # next cell centre the torpedo has yet to reach
+	var passed: Array = []
+	while true:
+		await get_tree().process_frame
+		if not get_tree().paused:
+			elapsed += get_process_delta_time()
+		var u := clampf(elapsed / total, 0.0, 1.0)
+		var p := from.lerp(to, u)
+		t.global_position = p + Vector3(0, 0.12 + sin(elapsed * 9.0) * 0.06, 0)
+		while next_x <= 9 and next_x != hit_x and p.x >= grid.cell_world(Vector2i(next_x, row)).x:
+			var cell := Vector2i(next_x, row)
+			passed.append(cell)
+			if by_x.has(next_x):
+				grid.add_marker(cell, false)
+			Fx.ring(arena.fx_root, grid.cell_world(cell), Color(0.8, 1, 1, 0.6), 1.6, 0.6)
+			Sfx.play("hover", 0.7, 0.7 + next_x * 0.09)
+			if next_x == 5:
+				Sfx.play("torpedo", 0.45, 1.1)
+			next_x += 1
+			var ahead := Vector2i(next_x, row) if next_x <= 9 else Vector2i(-1, -1)
+			grid.set_overlay(ahead, passed, true, lane.filter(func(v): return not v in passed))
+		if u >= 1.0:
+			break
+	if hit_x >= 0:
+		arena.end_torpedo(t, true)
+		Fx.splash(arena.fx_root, to, 1.3)
+		Fx.flash(arena.fx_root, to + Vector3(0, 2, 0), Color(1, 0.6, 0.25), 6.0, 0.5)
+		_impact(mine, last)
+	else:
+		arena.end_torpedo(t, false)
+		Sfx.play_at("splash", arena, to, 0.5, 0.8)
+		hud.toast(Game.t("miss"), Color(0.7, 0.9, 1.0), "", 0.6)
+	_refresh_grids()
+	await get_tree().create_timer(1.3).timeout
+	grid.clear_overlay()
+	cam.restore(view, 1.0)
 
 
 func _radar_label(grid: GridView, pos: Vector3, n: int) -> void:
@@ -766,13 +825,36 @@ func _game_over(won: bool, reason := "") -> void:
 	Game.stats["hits"] += hits
 	Game.save()
 	hud.set_battle_visible(false)
+	hud.menu_button.visible = true
 	var secs := (Time.get_ticks_msec() - start_time) / 1000
 	var st := {"shots": shots, "accuracy": int(round(100.0 * hits / maxf(shots, 1))), "time": "%d:%02d" % [secs / 60, secs % 60]}
+	_last_over = {"won": won, "stats": st, "reason": reason, "note": ""}
+	_over_shown = false
 	await get_tree().create_timer(1.6).timeout
-	if state == State.OVER:
-		hud.show_game_over(won, st, online, reason)
+	if state == State.OVER and not _over_shown:
+		_over_shown = true
+		_show_over_screen()
 	if autotest:
 		autotest.call_deferred("game_over", won)
+
+
+## Whatever the game-over phase should show right now: the result, "rematch requested" or the search.
+func _show_over_screen() -> void:
+	if state != State.OVER:
+		return
+	if _searching:
+		_show_search_wait(Game.t("searching"))
+	elif online and rematch_me:
+		hud.show_wait(Game.t("rematch_wait") % opponent_name, [
+			[Game.t("menu"), to_title],
+			[Game.t("new_opponent"), search_new_opponent, UiKit.ORANGE]])
+	else:
+		var can := online and opponent_id != 0 and Net.online
+		hud.show_game_over(_last_over["won"], _last_over["stats"], online, _last_over["reason"], can, _last_over["note"])
+
+
+func _show_search_wait(text: String) -> void:
+	hud.show_wait(text, [[Game.t("menu"), to_title]])
 
 
 ## Show the enemy ships that survived (after a defeat).
@@ -792,15 +874,51 @@ func _reveal_enemy_fleet(ships: Array) -> void:
 
 
 func on_play_again() -> void:
-	if online:
-		rematch_me = true
-		Net.send({"t": "rematch"})
-		if rematch_them:
-			_online_new_round()
-		else:
-			hud.show_wait(Game.t("rematch_wait"))
-	else:
+	if not online:
 		start_ai_game()
+		return
+	if opponent_id == 0 or not Net.online:
+		search_new_opponent()
+		return
+	rematch_me = true
+	Net.send({"t": "rematch"})
+	if rematch_them:
+		_online_new_round()
+	else:
+		_show_over_screen()
+
+
+## After a match: go back to the quick-match lobby (same rules) and pair with whoever is there,
+## including the old opponent if they pressed Quick match. Used when the opponent left, or when
+## the player gives up waiting for a rematch.
+func search_new_opponent(text := "") -> void:
+	opponent_id = 0  # first: leaving the old room must not look like "the opponent is gone" again
+	rematch_me = false
+	rematch_them = false
+	_searching = true
+	Net.leave()
+	if has_meta("room_mood"):
+		remove_meta("room_mood")
+	_quick_room = "quick-" + Game.mode + str(Game.flags.get("qroom", ""))
+	_private_code = ""
+	_creator = false
+	online = true
+	_searching = true
+	_show_search_wait(text if text != "" else Game.t("connecting"))
+	Net.join(_quick_room)
+
+
+## The opponent is gone after the match (left, went to the menu, lost connection).
+func _opponent_gone() -> void:
+	opponent_id = 0
+	rematch_them = false
+	if rematch_me:
+		search_new_opponent(Game.t("left_searching") % opponent_name)
+		return
+	_last_over["reason"] = Game.t("opponent_left")
+	_last_over["note"] = ""
+	if _over_shown and hud.screen_name == "over":
+		_show_over_screen()
 
 
 func on_pause() -> void:
@@ -817,6 +935,41 @@ func on_resume() -> void:
 	hud.clear_screen()
 	if state == State.WAIT_OPPONENT:
 		hud.show_wait(Game.t("waiting_ready") % opponent_name)
+	elif state == State.OVER:
+		_over_shown = true
+		_show_over_screen()
+
+
+func settings_back() -> void:
+	if state == State.TITLE:
+		hud.show_title()
+	else:
+		hud.show_pause()
+
+
+## Escape on desktop, the back button/gesture on Android: always one step back, never stuck.
+func on_back(quit_at_title := false) -> void:
+	match state:
+		State.TITLE:
+			if hud.screen_name == "title":
+				if quit_at_title:
+					get_tree().quit()
+			else:
+				if online:
+					online_cancel()
+				hud.show_title()
+		_:
+			if hud.screen_name == "pause":
+				on_resume()
+			elif hud.screen_name == "settings":
+				hud.show_pause()
+			else:
+				on_pause()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		on_back(true)
 
 
 func on_surrender() -> void:
@@ -838,8 +991,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if state == State.PLACEMENT:
 					on_rotate()
 			KEY_ESCAPE:
-				if state in [State.BATTLE, State.PLACEMENT]:
-					on_pause()
+				on_back()
 	if state != State.PLACEMENT and state != State.BATTLE:
 		return
 	if event is InputEventMouseMotion:
@@ -896,8 +1048,8 @@ func _click() -> void:
 
 # ------------------------------------------------------------------ online
 func online_cancel() -> void:
-	Net.leave()
 	online = false
+	Net.leave()
 
 
 func online_quick() -> void:
@@ -950,7 +1102,7 @@ func _on_connection_changed(is_online: bool) -> void:
 			hud.set_status(Game.t("searching"))
 			_try_pair()
 		else:
-			if _creator:
+			if _creator and not _searching:
 				hud.set_status(Game.t("room_wait") % _private_code)
 			if Net.peers.size() > 1:
 				hud.set_status(Game.t("room_full"))
@@ -961,7 +1113,13 @@ func _on_connection_changed(is_online: bool) -> void:
 		if state == State.TITLE:
 			hud.set_status(Game.t("offline"))
 		elif state in [State.BATTLE, State.PLACEMENT, State.WAIT_OPPONENT] and opponent_id != 0:
+			opponent_id = 0
 			_game_over(false, Game.t("offline"))
+		elif state == State.OVER:
+			if _searching:
+				hud.set_status(Game.t("offline"))
+			elif opponent_id != 0:
+				_opponent_gone()
 
 
 func _on_peer_joined(_id: int) -> void:
@@ -1011,10 +1169,10 @@ func _on_peer_left(id: int) -> void:
 	if not online or id != opponent_id:
 		return
 	if state in [State.BATTLE, State.PLACEMENT, State.WAIT_OPPONENT]:
+		opponent_id = 0
 		_game_over(true, Game.t("opponent_left"))
 	elif state == State.OVER:
-		hud.show_wait(Game.t("opponent_left"))
-		opponent_id = 0
+		_opponent_gone()
 
 
 func _on_net_message(from: int, d: Dictionary) -> void:
@@ -1036,7 +1194,7 @@ func _on_net_message(from: int, d: Dictionary) -> void:
 				set_meta("room_mood", str(d.get("mood", "day")))
 			if first:
 				_send_hello()
-				if state == State.TITLE:
+				if state in [State.TITLE, State.OVER]:
 					_online_new_round()
 		"ready":
 			if from != opponent_id:
@@ -1068,6 +1226,10 @@ func _on_net_message(from: int, d: Dictionary) -> void:
 				rematch_them = true
 				if rematch_me:
 					_online_new_round()
+				elif state == State.OVER:
+					_last_over["note"] = Game.t("rematch_offer") % opponent_name
+					if _over_shown and hud.screen_name == "over":
+						_show_over_screen()
 
 
 var busy_with_remote := false
@@ -1083,6 +1245,8 @@ func _handle_remote_shot(action: Dictionary) -> void:
 
 
 func _online_new_round() -> void:
+	_searching = false
+	get_tree().paused = false
 	_reset_match()
 	_set_mood(str(get_meta("room_mood", "day")))
 	arcade = Game.mode == "arcade"

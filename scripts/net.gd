@@ -38,7 +38,7 @@ func _ready() -> void:
 
 
 func join(room_name: String) -> void:
-	leave()
+	leave(true)  # switching rooms is not a lost connection
 	room = PREFIX + room_name
 	var server := _server
 	if server.count("/") == 2:
@@ -54,7 +54,7 @@ func join(room_name: String) -> void:
 		connection_changed.emit(false)
 
 
-func leave() -> void:
+func leave(silent := false) -> void:
 	if _socket:
 		_socket.close()
 	_socket = null
@@ -62,7 +62,8 @@ func leave() -> void:
 	peers.clear()
 	if online:
 		online = false
-		connection_changed.emit(false)
+		if not silent:
+			connection_changed.emit(false)
 	room = ""
 
 

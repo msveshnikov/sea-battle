@@ -47,6 +47,29 @@ func go(pos: Vector3, tgt: Vector3, time := 1.4, reset_user := true) -> void:
 	_tween.tween_property(self, "_cur_offset", base_offset, time)
 
 
+## Like go(), but also glides the player's orbit/zoom to the given values instead of snapping them.
+func glide(pos: Vector3, tgt: Vector3, time: float, yaw := 0.0, pitch := 0.0, zoom := 1.0) -> void:
+	target = tgt
+	base_offset = pos - tgt
+	if _tween:
+		_tween.kill()
+	_tween = create_tween().set_parallel(true).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	_tween.tween_property(self, "_cur_target", target, time)
+	_tween.tween_property(self, "_cur_offset", base_offset, time)
+	_tween.tween_property(self, "user_yaw", yaw, time)
+	_tween.tween_property(self, "user_pitch", pitch, time)
+	_tween.tween_property(self, "user_zoom", zoom, time)
+
+
+## The current view (preset + the player's orbit), to come back to after a cinematic shot.
+func snapshot() -> Dictionary:
+	return {"target": target, "offset": base_offset, "yaw": user_yaw, "pitch": user_pitch, "zoom": user_zoom}
+
+
+func restore(s: Dictionary, time := 1.0) -> void:
+	glide(s["target"] + s["offset"], s["target"], time, s["yaw"], s["pitch"], s["zoom"])
+
+
 func go_preset(p: Dictionary, time := 1.4) -> void:
 	go(Vector3(p["pos"][0], p["pos"][1], p["pos"][2]), Vector3(p["target"][0], p["target"][1], p["target"][2]), time)
 

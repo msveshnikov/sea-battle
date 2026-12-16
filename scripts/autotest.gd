@@ -98,6 +98,21 @@ func my_turn() -> void:
 	if main.state != main.State.BATTLE or not main.my_turn:
 		return
 	var d := bot.decide(main.enemy_track)
+	if Game.flag("torpedo") and turns <= 2 and main.charges["torpedo"] > 0:
+		# --torpedo: open with a torpedo at a row that holds a ship (turn 1), frames along its run
+		var row := 4
+		var far := -1
+		if main.enemy_board:  # the row whose first ship sits furthest along: the longest run
+			for y in 10:
+				for x in 10:
+					if main.enemy_board.ship_at(Vector2i(x, y)) != -1:
+						if x > far:
+							far = x
+							row = y
+						break
+		d = {"kind": "torpedo", "cell": Vector2i(2, row)}
+		for k in 6:
+			get_tree().create_timer(2.5 + k * 0.7, true, false, true).timeout.connect(shot.bind("torpedo_%d" % k))
 	if d["kind"] != "shell":
 		main.select_ability(d["kind"])
 		main.hover_cell = Vector2i(-1, -1)
@@ -147,6 +162,20 @@ func game_over(won: bool) -> void:
 	_log("game over: %s after %d turns, shots %d hits %d" % ["WON" if won else "LOST", turns, main.shots, main.hits])
 	await _wait(3.5)
 	await shot("09_game_over")
+	if Game.flag("rematch") and Game.flag("online"):
+		# --rematch: ask for a rematch; if the opponent is gone this must turn into a quick-match search
+		await _wait(2.0)
+		_log("rematch: pressed (opponent id %d)" % main.opponent_id)
+		main.on_play_again()
+		var t := Time.get_ticks_msec()
+		while main.state != main.State.PLACEMENT and Time.get_ticks_msec() - t < 150000:
+			await _wait(0.5)
+			if main.hud.screen_name == "wait" and not has_meta("wait_shot"):
+				set_meta("wait_shot", true)
+				await _wait(1.0)
+				_log("rematch: waiting screen '%s'" % main.hud.status_label.text)
+				await shot("11_rematch_wait")
+		_log("rematch: %s" % ("new round vs %s" % main.opponent_name if main.state == main.State.PLACEMENT else "timed out"))
 	_finish()
 
 

@@ -286,20 +286,39 @@ func _detach_trail(n: Node3D) -> void:
 			get_tree().create_timer(c.lifetime + 0.2).timeout.connect(c.queue_free)
 
 
-## Torpedo along a straight line at the surface, leaving a white wake.
-func run_torpedo(from: Vector3, to: Vector3, speed := 22.0) -> void:
+## A torpedo at the surface heading along +X/-X, leaving a white wake. The caller moves it
+## (main.gd walks it cell by cell) and ends it with end_torpedo().
+func spawn_torpedo(at: Vector3, heading: Vector3) -> Node3D:
 	var t: Node3D = _torpedo_scene.instantiate()
 	fx_root.add_child(t)
-	t.global_position = from + Vector3(0, -0.15, 0)
-	t.look_at(to + Vector3(0, -0.15, 0), Vector3.UP)
+	t.global_position = at + Vector3(0, 0.12, 0)
+	t.look_at(t.global_position + heading, Vector3.UP)
 	t.rotate_object_local(Vector3.UP, PI)
-	Fx.trail(t, Color(1, 1, 1, 0.75), 1.1, 2.6)
-	var dist := from.distance_to(to)
-	var tw := create_tween()
-	tw.tween_property(t, "global_position", to + Vector3(0, -0.15, 0), dist / speed)
-	await tw.finished
+	t.scale = Vector3.ONE * 2.2
+	var beacon := OmniLight3D.new()  # a glow on the water so the torpedo reads from any distance / at night
+	t.add_child(beacon)
+	beacon.position = Vector3(0, 0.6, 0)
+	beacon.light_color = Color(1.0, 0.75, 0.35)
+	beacon.light_energy = 2.5
+	beacon.omni_range = 5.0
+	beacon.shadow_enabled = false
+	beacon.set_meta("flicker", true)
+	beacon.set_script(load("res://scripts/flicker.gd"))
+	Fx.trail(t, Color(1, 1, 1, 0.9), 1.8, 3.6)
+	Fx.splash(fx_root, at, 0.45)
+	return t
+
+
+## blew_up: it hit a ship (the impact effect is the caller's); otherwise it runs dry and sinks.
+func end_torpedo(t: Node3D, blew_up: bool) -> void:
 	_detach_trail(t)
-	t.queue_free()
+	if blew_up:
+		t.queue_free()
+		return
+	var tw := t.create_tween()
+	tw.tween_property(t, "global_position:y", -2.5, 0.8).set_ease(Tween.EASE_IN)
+	tw.tween_callback(t.queue_free)
+	Fx.ring(fx_root, t.global_position, Color(1, 1, 1, 0.5), 2.5, 0.9)
 
 
 ## Plane flies over `over` along +X/-X, returns after it passes; `drop` called above the target.

@@ -21,6 +21,7 @@ var status_label: Label
 var room_edit: LineEdit
 var name_edit: LineEdit
 var vs_label: Label
+var screen_name := ""  # which full screen is up: title, ai_setup, settings, online, pause, over, wait
 
 
 func _ready() -> void:
@@ -41,8 +42,9 @@ func clear_screen() -> void:
 	screen = null
 
 
-func _new_screen(dim := 0.0) -> Control:
+func _new_screen(dim := 0.0, name := "") -> Control:
 	clear_screen()
+	screen_name = name
 	screen = Control.new()
 	screen.mouse_filter = Control.MOUSE_FILTER_STOP if dim > 0.0 else Control.MOUSE_FILTER_IGNORE
 	root.add_child(screen)
@@ -89,7 +91,7 @@ func _row(parent: Control, title: String, options: Array, current: String, cb: C
 # ------------------------------------------------------------------ title
 func show_title() -> void:
 	set_battle_visible(false)
-	var s := _new_screen()
+	var s := _new_screen(0.0, "title")
 	var bg := TextureRect.new()
 	bg.texture = load("res://assets/ui/title_bg.jpg")
 	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -160,7 +162,7 @@ func show_title() -> void:
 
 
 func show_ai_setup() -> void:
-	var s := _new_screen(0.45)
+	var s := _new_screen(0.45, "ai_setup")
 	var v := _center_panel(s, 640)
 	var h := UiKit.label(Game.t("play_ai"), 36, UiKit.ORANGE, true)
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -186,7 +188,7 @@ func show_ai_setup() -> void:
 
 
 func show_settings() -> void:
-	var s := _new_screen(0.45)
+	var s := _new_screen(0.45, "settings")
 	var v := _center_panel(s, 640)
 	var h := UiKit.label(Game.t("settings"), 36, UiKit.ORANGE, true)
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -234,7 +236,7 @@ func show_settings() -> void:
 
 # ------------------------------------------------------------------ online
 func show_online() -> void:
-	var s := _new_screen(0.45)
+	var s := _new_screen(0.45, "online")
 	var v := _center_panel(s, 640)
 	var h := UiKit.label(Game.t("online"), 36, UiKit.ORANGE, true)
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -434,19 +436,22 @@ func toast(text: String, color := Color.WHITE, sub := "", time := 1.3) -> void:
 
 
 func show_pause() -> void:
-	var s := _new_screen(0.55)
+	var s := _new_screen(0.55, "pause")
 	var v := _center_panel(s, 460)
 	var h := UiKit.label(Game.t("title"), 34, UiKit.ORANGE, true)
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(h)
 	v.add_child(UiKit.button(Game.t("resume"), func(): main.on_resume(), UiKit.ORANGE, 400))
 	v.add_child(UiKit.button(Game.t("settings"), func(): show_settings(), Color(0.2, 0.3, 0.42), 400))
-	v.add_child(UiKit.button(Game.t("surrender"), func(): main.on_surrender(), Color(0.6, 0.15, 0.12), 400))
+	if main.state != main.State.OVER:
+		v.add_child(UiKit.button(Game.t("surrender"), func(): main.on_surrender(), Color(0.6, 0.15, 0.12), 400))
 	v.add_child(UiKit.button(Game.t("menu"), func(): main.to_title(), Color(0.2, 0.3, 0.42), 400))
 
 
-func show_game_over(won: bool, stats: Dictionary, online: bool, reason := "") -> void:
-	var s := _new_screen(0.35)
+## can_rematch: online and the opponent is still here; otherwise the second button looks for a new one.
+## note: an extra highlighted line (e.g. "X wants a rematch!").
+func show_game_over(won: bool, stats: Dictionary, online: bool, reason := "", can_rematch := true, note := "") -> void:
+	var s := _new_screen(0.35, "over")
 	var v := _center_panel(s, 560)
 	var h := UiKit.label(Game.t("victory") if won else Game.t("defeat"), 72, Color(1, 0.75, 0.25) if won else UiKit.RED, true)
 	h.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -464,22 +469,51 @@ func show_game_over(won: bool, stats: Dictionary, online: bool, reason := "") ->
 	for row in [[Game.t("shots"), str(stats["shots"])], [Game.t("accuracy"), "%d%%" % stats["accuracy"]], [Game.t("time_s"), stats["time"]]]:
 		grid.add_child(UiKit.label(row[0], 22, UiKit.CYAN))
 		grid.add_child(UiKit.label(row[1], 22))
+	if note != "":
+		var n := UiKit.label(note, 24, Color(1, 0.85, 0.35), true)
+		n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(n)
+		n.create_tween().set_loops().tween_property(n, "modulate:a", 0.55, 0.6).from(1.0)
 	var hb := HBoxContainer.new()
 	hb.alignment = BoxContainer.ALIGNMENT_CENTER
 	hb.add_theme_constant_override("separation", 12)
 	v.add_child(hb)
 	hb.add_child(UiKit.button(Game.t("menu"), func(): main.to_title(), Color(0.2, 0.3, 0.42), 220))
-	hb.add_child(UiKit.button(Game.t("rematch") if online else Game.t("play_again"), func(): main.on_play_again(), UiKit.ORANGE, 240))
+	var again := Game.t("play_again")
+	if online:
+		again = Game.t("rematch") if can_rematch else Game.t("new_opponent")
+	hb.add_child(UiKit.button(again, func(): main.on_play_again(), UiKit.ORANGE, 260))
 	h.pivot_offset = Vector2(260, 40)
 	h.scale = Vector2(0.4, 0.4)
 	h.create_tween().tween_property(h, "scale", Vector2.ONE, 0.5).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
-## Waiting overlay used online (opponent deploying / rematch).
-func show_wait(text: String) -> void:
-	var s := _new_screen(0.0)
+## Waiting overlay used online (opponent deploying, rematch, looking for a new opponent).
+## buttons: [[text, callable, color], ...] in a row under the text; the text doubles as the status
+## line, so set_status() updates it (connecting / searching / offline).
+func show_wait(text: String, buttons: Array = []) -> void:
+	var s := _new_screen(0.0, "wait")
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 14)
+	v.alignment = BoxContainer.ALIGNMENT_END
+	s.add_child(v)
+	var box := PanelContainer.new()
+	box.add_theme_stylebox_override("panel", UiKit.panel_box(0.7))
+	v.add_child(box)
 	var l := UiKit.label(text, 26, Color(1, 0.9, 0.6), true)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	s.add_child(l)
-	UiKit.place(l, Control.PRESET_CENTER_BOTTOM, Vector2(0, 100))
-	l.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.custom_minimum_size = Vector2(520, 0)
+	box.add_child(l)
+	status_label = l
+	if not buttons.is_empty():
+		var hb := HBoxContainer.new()
+		hb.alignment = BoxContainer.ALIGNMENT_CENTER
+		hb.add_theme_constant_override("separation", 12)
+		v.add_child(hb)
+		for b in buttons:
+			hb.add_child(UiKit.button(b[0], b[1], b[2] if b.size() > 2 else Color(0.2, 0.3, 0.42), 240))
+	UiKit.place(v, Control.PRESET_CENTER_BOTTOM, Vector2(0, 60))
+	v.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	v.grow_vertical = Control.GROW_DIRECTION_BEGIN
